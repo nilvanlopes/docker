@@ -251,6 +251,8 @@ então não é necessário cadastrar cada hostname separadamente no AdGuard.
 - `http://adguard.localnetwork` abre o painel do AdGuard.
 - `http://fred.localnetwork` encaminha à API do Fred; `/health` verifica sua saúde.
 - `http://fichasrpg.localnetwork` abre o portal em desenvolvimento enquanto `make dev` estiver rodando.
+- `http://meusite.localnetwork` abre o Vite do portfólio na stack Swarm `meu-site-dev`, iniciado por `make dev` dentro de `meu-site`. Nesse repositório, `make dev-logs` acompanha os logs e `make dev-stop` para o ambiente.
+- `https://meusite.nilvanlopes.com` atende a produção do portfólio pela stack `meu-site`, com Authentik. O deploy de produção usa `make deploy meusite` na raiz de `docker`. O dev usa código montado e HMR, separado dessa publicação.
 
 O DNS encaminha consultas externas exclusivamente para `170.239.224.25` e
 `170.239.224.30`. O navegador conecta diretamente aos sites externos depois
