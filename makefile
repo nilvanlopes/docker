@@ -43,6 +43,10 @@ CURRICULUM_OPTIMIZER_COMPOSE := curriculum-optimizer/docker-compose.yml
 CURRICULUM_OPTIMIZER_DIR := curriculum-optimizer
 FRED_DIR := fred
 FRED_COMPOSE := docker-compose.yml
+HONCHO_DIR := honcho
+HONCHO_COMPOSE := docker-compose.yml
+FOUNDRY_SIGNUP_DIR := authentik/foundry-signup
+FOUNDRY_SIGNUP_COMPOSE := docker-compose.yml
 NINEROUTER_DIR := 9router
 FICHASRPG_DIR := fichasrpg
 FICHASRPG_ENV := $(FICHASRPG_DIR)/.env
@@ -59,17 +63,27 @@ AUTHENTIK_OUTPOST_FICHASRPG_ENV := authentik/outposts/fichasrpg/.env
 .PHONY: deploy-homeassistant logs-homeassistant restart-homeassistant
 .PHONY: setup-homeassistant stop-homeassistant-setup
 .PHONY: setup-floci-network setup-floci-assets setup-floci-drawings
+.PHONY: deploy-honcho logs-honcho restart-honcho
+.PHONY: deploy-foundry-signup
+.PHONY: deploy-authentik-outpost-fred logs-authentik-outpost-fred restart-authentik-outpost-fred
+.PHONY: dev-fichasrpg dev-meu-site
+
+LOCALNETWORK_HOSTS := adguard fred waha stremio 9router fichasrpg meusite meu-site mysite
+LOCALNETWORK_GOALS := $(addsuffix .localnetwork,$(LOCALNETWORK_HOSTS))
+.PHONY: $(LOCALNETWORK_GOALS)
 
 
 help:
-	@echo "  make deploy-meu-site - Build e deploy do site privado do pyu"
+	@echo "  make deploy meusite - Deploy do stack de produção meu-site"
 	@echo "Comandos disponíveis:"
 	@echo "  make deploy-9router   - Build e deploy Swarm do 9router na LAN"
 	@echo "  make deploy-fichasrpg - Build e deploy do portal Fichas de RPG"
 	@echo "  make deploy-authentik-outpost-fichasrpg - Deploy do outpost do portal RPG"
 	@echo "  make deploy-adguard    - Provisionar e publicar DNS AdGuard interno"
 	@echo "  make setup-traefik-local-lan - Preparar o IP 192.168.10.91 para o Traefik"
-	@echo "  make deploy            - Deploy todos os stacks na ordem"
+	@echo "  make deploy            - Selecionar stacks para deploy interativo"
+	@echo "  make deploy <host>.localnetwork - Deploy do host local solicitado"
+	@echo "  make <host>.localnetwork - Deploy local; FichasRPG e site iniciam em dev"
 	@echo "  make deploy-tunnel     - Deploy apenas cloudflare tunnel"
 	@echo "  make deploy-traefik    - Deploy apenas traefik"
 	@echo "  make deploy-authentik  - Deploy apenas authentik"
@@ -77,12 +91,15 @@ help:
 	@echo "  make deploy-authentik-outpost-portainer - Deploy do outpost do Authentik para o Portainer"
 	@echo "  make deploy-authentik-outpost-foundry - Deploy do outpost do Authentik para o Foundry"
 	@echo "  make deploy-authentik-outpost-n8n - Deploy do outpost do Authentik para o n8n"
+	@echo "  make deploy-authentik-outpost-meu-site - Deploy do outpost do Authentik para o site"
 	@echo "  make deploy-homeassistant - Deploy do Home Assistant"
 	@echo "  make setup-homeassistant - Primeiro acesso ao Home Assistant por túnel SSH"
 	@echo "  make stop-homeassistant-setup - Encerrar o acesso temporário, preservando os dados"
 	@echo "  make deploy-crowdsec   - Deploy apenas crowdsec"
 	@echo "  make deploy-portainer  - Deploy apenas portainer"
 	@echo "  make deploy-foundry    - Deploy apenas foundry"
+	@echo "  make deploy-foundry-signup - Build e deploy do cadastro Foundry"
+	@echo "  make deploy-honcho     - Deploy do Honcho no Swarm"
 	@echo "  make deploy-n8n        - Deploy apenas n8n"
 	@echo "  make deploy-waha       - Deploy apenas waha"
 	@echo "  make deploy-qbittorrent - Deploy apenas qbittorrent"
@@ -95,8 +112,13 @@ help:
 	@echo "  make setup-floci-drawings - Criar o bucket privado de desenhos por ficha"
 	@echo "  make deploy-job-application-automation-ollama - Deploy do Ollama gerenciado pelo job-application-automation"
 	@echo "  make deploy-fred      - Deploy apenas fred"
+	@echo "  make logs-fred [SERVICE=api|mcp|web|postgres] - Logs do serviço Fred (padrão api)"
+	@echo "  make dev-fichasrpg    - Iniciar o ambiente local do FichasRPG"
+	@echo "  make dev-meu-site     - Iniciar o ambiente local do site"
+	@echo "  make deploy-authentik-outpost-fred - Deploy do outpost Authentik do Fred"
+	@echo "  make logs-authentik-outpost-fred / restart-authentik-outpost-fred - Operar o outpost do Fred"
 	@echo "  make deploy-curriculum-optimizer - Deploy local do curriculum-optimizer"
-	@echo "  make deploy SERVICES=\"all\" - Deploy não-interativo de tudo"
+	@echo "  make deploy SERVICES=\"all\" - Deploy não-interativo dos stacks de produção"
 	@echo "  make deploy SERVICES=\"traefik whoami\" - Deploy não-interativo dos serviços escolhidos"
 	@echo "  make -j deploy all     - Deploy tudo sem interação"
 	@echo "  make down              - Remove todos os stacks"
@@ -104,15 +126,40 @@ help:
 	@echo "  make restart-<stack>   - Reinicia o stack"
 
 deploy: setup-traefik-network setup-traefik-local-network setup-n8n-network
-	@SERVICES="$(if $(filter all,$(MAKECMDGOALS)),all,$(SERVICES))" MAKE_CMD="$(MAKE)" bash ./scripts/deploy-select.sh
+	@SERVICES="$(if $(filter all,$(MAKECMDGOALS) $(SERVICES)),all,$(strip $(filter meusite $(LOCALNETWORK_GOALS),$(MAKECMDGOALS)) $(SERVICES)))" MAKE_CMD="$(MAKE)" bash ./scripts/deploy-select.sh
+
+.PHONY: meusite
+meusite:
+	@:
 
 all:
 	@:
 
+# Direct host aliases depend on their canonical targets. With `deploy`, they
+# become no-op goals because deploy-select.sh receives them through SERVICES.
+ifeq ($(filter deploy,$(MAKECMDGOALS)),)
+adguard.localnetwork: deploy-adguard
+fred.localnetwork: deploy-fred
+waha.localnetwork: deploy-waha
+stremio.localnetwork: deploy-stremio
+9router.localnetwork: deploy-9router
+fichasrpg.localnetwork: dev-fichasrpg
+meusite.localnetwork meu-site.localnetwork mysite.localnetwork: dev-meu-site
+else
+$(LOCALNETWORK_GOALS):
+	@:
+endif
+
+dev-fichasrpg: setup-traefik-local-network
+	$(MAKE) --no-print-directory -C $(FICHASRPG_DIR) dev
+
+dev-meu-site:
+	$(MAKE) --no-print-directory -C meu-site dev
+
 force-stack-services:
 	@test -n "$(STACK)" || { echo "ERRO: STACK é obrigatório." >&2; exit 1; }
 	@echo ">>> Forcing update of $(STACK) services..."
-	@docker stack services "$(STACK)" --format '{{.Name}}' | while read -r service; do \
+	@set -e -o pipefail; docker stack services "$(STACK)" --format '{{.Name}}' | while read -r service; do \
 		[ -n "$$service" ] || continue; \
 		docker service update --force "$$service" >/dev/null; \
 	done
@@ -129,7 +176,7 @@ setup-n8n-network:
 	@docker network create --driver=overlay --attachable n8n 2>/dev/null || true
 	@echo "✓ Rede n8n configurada"
 
-deploy-tunnel:
+deploy-tunnel: setup-traefik-network
 	@echo ">>> Deploying cloudflare_tunnel..."
 	docker stack deploy --detach=true -c $(TUNNEL_COMPOSE) tunnel
 	$(MAKE) --no-print-directory force-stack-services STACK=tunnel
@@ -153,7 +200,7 @@ logs-adguard:
 restart-adguard:
 	docker service update --force adguard_adguardhome
 
-deploy-authentik:
+deploy-authentik: setup-traefik-network
 	@echo ">>> Deploying authentik..."
 	(set -a && source $(AUTHENTIK_ENV) && set +a && docker stack deploy --detach=true -c $(AUTHENTIK_COMPOSE) authentik)
 	$(MAKE) --no-print-directory force-stack-services STACK=authentik
@@ -194,7 +241,7 @@ deploy-homeassistant: setup-traefik-network
 	docker stack deploy --detach=true -c $(HOMEASSISTANT_COMPOSE) homeassistant
 	$(MAKE) --no-print-directory force-stack-services STACK=homeassistant
 
-deploy-crowdsec:
+deploy-crowdsec: setup-traefik-network
 	@echo ">>> Deploying crowdsec..."
 	(set -a && source $(CROWDSEC_ENV) && set +a && docker stack deploy --detach=true -c $(CROWDSEC_COMPOSE) crowdsec)
 	$(MAKE) --no-print-directory force-stack-services STACK=crowdsec
@@ -215,22 +262,34 @@ deploy-fichasrpg: setup-traefik-network setup-floci-drawings
 	docker service update --force fichasrpg_api
 	docker service update --force fichasrpg_web
 
-deploy-portainer:
+deploy-portainer: setup-traefik-network
 	@echo ">>> Deploying portainer..."
 	(set -a && source $(PORTAINER_ENV) && set +a && docker stack deploy --detach=true -c $(PORTAINER_COMPOSE) portainer)
 	$(MAKE) --no-print-directory force-stack-services STACK=portainer
 
-deploy-foundry:
+deploy-foundry: setup-traefik-network
 	@echo ">>> Deploying foundry..."
 	docker stack deploy --detach=true -c $(FOUNDRY_COMPOSE) foundry
 	$(MAKE) --no-print-directory force-stack-services STACK=foundry
 
-deploy-n8n: setup-traefik-local-network
+deploy-foundry-signup: setup-traefik-network
+	@test -f $(FOUNDRY_SIGNUP_DIR)/.env || { echo "ERRO: configure $(FOUNDRY_SIGNUP_DIR)/.env antes do deploy." >&2; exit 1; }
+	@echo ">>> Building and deploying foundry-signup..."
+	(cd $(FOUNDRY_SIGNUP_DIR) && set -a && source .env && set +a && docker compose build foundry-signup && docker stack config -c $(FOUNDRY_SIGNUP_COMPOSE) >/dev/null && docker stack deploy --detach=true --resolve-image never -c $(FOUNDRY_SIGNUP_COMPOSE) foundry-signup)
+	$(MAKE) --no-print-directory force-stack-services STACK=foundry-signup
+
+deploy-honcho:
+	@test -f $(HONCHO_DIR)/.env || { echo "ERRO: configure $(HONCHO_DIR)/.env antes do deploy." >&2; exit 1; }
+	@echo ">>> Deploying Honcho..."
+	(cd $(HONCHO_DIR) && set -a && source .env && set +a && docker stack config -c $(HONCHO_COMPOSE) >/dev/null && docker stack deploy --detach=true --resolve-image never -c $(HONCHO_COMPOSE) honcho)
+	$(MAKE) --no-print-directory force-stack-services STACK=honcho
+
+deploy-n8n: setup-traefik-network setup-traefik-local-network setup-n8n-network
 	@echo ">>> Deploying n8n..."
 	(set -a && source $(N8N_ENV) && set +a && docker stack deploy --detach=true -c $(N8N_COMPOSE) n8n)
 	$(MAKE) --no-print-directory force-stack-services STACK=n8n
 
-deploy-waha: setup-traefik-local-network
+deploy-waha: setup-traefik-local-network setup-n8n-network
 	@echo ">>> Deploying waha..."
 	(set -a && source $(WAHA_ENV) && set +a && docker stack deploy --detach=true -c $(WAHA_COMPOSE) waha)
 	$(MAKE) --no-print-directory force-stack-services STACK=waha
@@ -259,6 +318,7 @@ deploy-stremio:
 		echo "ERRO: este node não virou swarm manager; deploy-stremio abortado." >&2; \
 		exit 1; \
 	fi
+	$(MAKE) --no-print-directory setup-traefik-local-network
 	@echo ">>> Pausing stale stremio web tasks..."
 	-docker service scale stremio_stremio-web=0
 	@echo ">>> Building stremio web image..."
@@ -313,9 +373,15 @@ deploy-job-application-automation-ollama:
 		(cd $(JOB_APPLICATION_AUTOMATION_DIR) && docker compose -f $(JOB_APPLICATION_AUTOMATION_OLLAMA_COMPOSE) up -d --force-recreate); \
 	fi
 
-deploy-fred: setup-traefik-local-network
+deploy-authentik-outpost-fred: setup-traefik-network
+	@test -f authentik/outposts/fred/.env || { echo "ERRO: configure o outpost Fred primeiro." >&2; exit 1; }
+	(set -a && source authentik/outposts/fred/.env && set +a && docker stack deploy --detach=true -c authentik/outposts/fred/docker-compose.yml authentik-outpost-fred)
+	$(MAKE) --no-print-directory force-stack-services STACK=authentik-outpost-fred
+
+deploy-fred: setup-traefik-local-network setup-traefik-network setup-n8n-network setup-floci-network
+	@docker network inspect authentik_authentik-internal >/dev/null 2>&1 || { echo "ERRO: a rede externa authentik_authentik-internal não existe; implante o Authentik antes do Fred." >&2; exit 1; }
 	@echo ">>> Deploying fred..."
-	(cd $(FRED_DIR) && docker compose down && docker compose build api && docker stack deploy --detach=true -c $(FRED_COMPOSE) fred)
+	(cd $(FRED_DIR) && docker compose build api web && docker stack deploy --detach=true --resolve-image never -c $(FRED_COMPOSE) fred)
 	$(MAKE) --no-print-directory force-stack-services STACK=fred
 
 deploy-curriculum-optimizer:
@@ -328,6 +394,11 @@ deploy-9router: setup-traefik-local-network
 
 down:
 	@echo ">>> Removendo todos os stacks..."
+	-docker stack rm meu-site-dev
+	-docker stack rm meu-site
+	-docker rm -f fichasrpg-dev
+	-docker service rm fichasrpg_dev_api
+	-docker stack rm honcho
 	-$(HOMEASSISTANT_SETUP) down
 	-docker stack rm homeassistant
 	-docker stack rm ninerouter
@@ -345,6 +416,8 @@ down:
 	-docker stack rm authentik-outpost-portainer
 	-docker stack rm authentik-outpost-foundry
 	-docker stack rm authentik-outpost-n8n
+	-docker stack rm authentik-outpost-fred
+	-docker stack rm authentik-outpost-meu-site
 	-docker stack rm tunnel
 	-docker stack rm waha
 	-docker stack rm n8n
@@ -376,6 +449,9 @@ logs-authentik:
 
 logs-foundry-signup:
 	docker service logs -f foundry-signup_foundry-signup
+
+logs-honcho:
+	docker service logs -f $(or $(SERVICE),honcho_api)
 
 logs-authentik-outpost-traefik:
 	docker service logs -f authentik-outpost-traefik_proxy
@@ -426,7 +502,10 @@ logs-job-application-automation-ollama:
 	(cd $(JOB_APPLICATION_AUTOMATION_DIR) && docker compose -f $(JOB_APPLICATION_AUTOMATION_OLLAMA_COMPOSE) logs -f)
 
 logs-fred:
-	(cd $(FRED_DIR) && docker compose logs -f)
+	docker service logs -f fred_$(or $(patsubst fred_%,%,$(SERVICE)),api)
+
+logs-authentik-outpost-fred:
+	docker service logs -f authentik-outpost-fred_proxy
 
 logs-curriculum-optimizer:
 	(cd $(CURRICULUM_OPTIMIZER_DIR) && docker compose logs -f)
@@ -449,10 +528,13 @@ restart-crowdsec:
 	docker service update --force crowdsec_crowdsec
 
 restart-authentik:
-	docker service update --force authentik_authentik
+	docker service update --force authentik_server
 
 restart-foundry-signup:
 	docker service update --force foundry-signup_foundry-signup
+
+restart-honcho:
+	$(MAKE) --no-print-directory force-stack-services STACK=honcho
 
 restart-authentik-outpost-traefik:
 	docker service update --force authentik-outpost-traefik_proxy
@@ -502,7 +584,10 @@ restart-job-application-automation-ollama:
 	(cd $(JOB_APPLICATION_AUTOMATION_DIR) && docker compose -f $(JOB_APPLICATION_AUTOMATION_OLLAMA_COMPOSE) restart)
 
 restart-fred:
-	(cd $(FRED_DIR) && docker compose restart)
+	$(MAKE) --no-print-directory force-stack-services STACK=fred
+
+restart-authentik-outpost-fred:
+	docker service update --force authentik-outpost-fred_proxy
 
 restart-curriculum-optimizer:
 	(cd $(CURRICULUM_OPTIMIZER_DIR) && docker compose restart)
@@ -511,10 +596,10 @@ restart-9router:
 	docker service update --force ninerouter_9router
 
 # Site estático privado, com outpost Authentik dedicado.
-.PHONY: deploy-meu-site deploy-authentik-outpost-meu-site logs-meu-site restart-meu-site
+.PHONY: deploy-meusite deploy-meu-site deploy-authentik-outpost-meu-site logs-meu-site restart-meu-site
 
-deploy-meu-site: setup-traefik-network
-	python3 scripts/setup-meu-site.py
+deploy-meusite deploy-meu-site: setup-traefik-network
+	@test -f authentik/outposts/meu-site/.env || { echo "ERRO: configure authentik/outposts/meu-site/.env antes do deploy." >&2; exit 1; }
 	docker stack config -c meu-site/docker-compose.yml >/dev/null
 	docker build -t meu-site:latest meu-site
 	$(MAKE) --no-print-directory deploy-authentik-outpost-meu-site
@@ -522,7 +607,7 @@ deploy-meu-site: setup-traefik-network
 	docker service update --force meu-site_web
 
 deploy-authentik-outpost-meu-site: setup-traefik-network
-	@test -f authentik/outposts/meu-site/.env || { echo "ERRO: execute python3 scripts/setup-meu-site.py" >&2; exit 1; }
+	@test -f authentik/outposts/meu-site/.env || { echo "ERRO: configure authentik/outposts/meu-site/.env antes do deploy." >&2; exit 1; }
 	@(set -a && source authentik/outposts/meu-site/.env && set +a && docker stack deploy --detach=true -c authentik/outposts/meu-site/docker-compose.yml authentik-outpost-meu-site)
 
 logs-meu-site:

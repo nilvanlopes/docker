@@ -11,12 +11,18 @@ ORDER=(
   authentik-outpost-portainer
   authentik-outpost-foundry
   authentik-outpost-fichasrpg
+  authentik-outpost-fred
+  authentik-outpost-meu-site
   authentik-outpost-n8n
   crowdsec
   portainer
   foundry
+  foundry-signup
+  honcho
   fichasrpg
-  meu-site
+  meusite
+  dev-fichasrpg
+  dev-meu-site
   n8n
   homeassistant
   waha
@@ -66,61 +72,77 @@ is_running_ollama_provider() {
 service_is_running() {
   case "$1" in
     ollama) is_running_ollama_provider ;;
-    fichasrpg) is_running_stack fichasrpg ;;
-    authentik-outpost-fichasrpg) is_running_stack authentik-outpost-fichasrpg ;;
+    meusite) is_running_stack meu-site ;;
+    dev-fichasrpg) is_running_container fichasrpg-dev && docker service ls --format '{{.Name}} {{.Replicas}}' 2>/dev/null | awk '$1 == "fichasrpg_dev_api" && $2 ~ /^[1-9][0-9]*\/[1-9][0-9]*$/ { found=1 } END { exit !found }' ;;
+    dev-meu-site) is_running_stack meu-site-dev ;;
     job-application-automation-ollama) is_running_ollama_provider ;;
-    fred) is_running_compose fred ;;
     curriculum-optimizer) is_running_compose curriculum-optimizer ;;
-    9router) is_running_compose 9router ;;
+    9router) is_running_stack ninerouter ;;
     *) is_running_stack "$1" ;;
   esac
 }
 
 deploy_one() {
+  local target="deploy-$1"
+  case "$1" in dev-fichasrpg|dev-meu-site) target="$1" ;; esac
+  "$MAKE_CMD" --no-print-directory "$target"
+}
+
+canonical_service() {
   case "$1" in
-    tunnel) "$MAKE_CMD" --no-print-directory deploy-tunnel ;;
-    traefik) "$MAKE_CMD" --no-print-directory deploy-traefik ;;
-    adguard) "$MAKE_CMD" --no-print-directory deploy-adguard ;;
-    authentik) "$MAKE_CMD" --no-print-directory deploy-authentik ;;
-    authentik-outpost-traefik) "$MAKE_CMD" --no-print-directory deploy-authentik-outpost-traefik ;;
-    authentik-outpost-portainer) "$MAKE_CMD" --no-print-directory deploy-authentik-outpost-portainer ;;
-    authentik-outpost-foundry) "$MAKE_CMD" --no-print-directory deploy-authentik-outpost-foundry ;;
-    authentik-outpost-fichasrpg) "$MAKE_CMD" --no-print-directory deploy-authentik-outpost-fichasrpg ;;
-    authentik-outpost-n8n) "$MAKE_CMD" --no-print-directory deploy-authentik-outpost-n8n ;;
-    crowdsec) "$MAKE_CMD" --no-print-directory deploy-crowdsec ;;
-    portainer) "$MAKE_CMD" --no-print-directory deploy-portainer ;;
-    foundry) "$MAKE_CMD" --no-print-directory deploy-foundry ;;
-    fichasrpg) "$MAKE_CMD" --no-print-directory deploy-fichasrpg ;;
-    meu-site) "$MAKE_CMD" --no-print-directory deploy-meu-site ;;
-    n8n) "$MAKE_CMD" --no-print-directory deploy-n8n ;;
-    homeassistant) "$MAKE_CMD" --no-print-directory deploy-homeassistant ;;
-    waha) "$MAKE_CMD" --no-print-directory deploy-waha ;;
-    9router) "$MAKE_CMD" --no-print-directory deploy-9router ;;
-    qbittorrent) "$MAKE_CMD" --no-print-directory deploy-qbittorrent ;;
-    excalidraw) "$MAKE_CMD" --no-print-directory deploy-excalidraw ;;
-    stremio) "$MAKE_CMD" --no-print-directory deploy-stremio ;;
-    whoami) "$MAKE_CMD" --no-print-directory deploy-whoami ;;
-    ollama) "$MAKE_CMD" --no-print-directory deploy-ollama ;;
-    floci) "$MAKE_CMD" --no-print-directory deploy-floci ;;
-    job-application-automation-ollama) "$MAKE_CMD" --no-print-directory deploy-job-application-automation-ollama ;;
-    fred) "$MAKE_CMD" --no-print-directory deploy-fred ;;
-    curriculum-optimizer) "$MAKE_CMD" --no-print-directory deploy-curriculum-optimizer ;;
-    *)
-      echo "ERRO: serviço desconhecido: $1" >&2
-      return 1
-      ;;
+    adguard.localnetwork) printf '%s' adguard ;;
+    fred.localnetwork) printf '%s' fred ;;
+    waha.localnetwork) printf '%s' waha ;;
+    stremio.localnetwork) printf '%s' stremio ;;
+    9router.localnetwork) printf '%s' 9router ;;
+    fichasrpg.localnetwork) printf '%s' dev-fichasrpg ;;
+    meusite.localnetwork|meu-site.localnetwork|mysite.localnetwork) printf '%s' dev-meu-site ;;
+    meu-site) printf '%s' meusite ;;
+    *) printf '%s' "$1" ;;
   esac
 }
 
 deploy_list() {
-  local requested=" $1 "
-  local svc
+  local input="$1" token svc
+  local -a tokens=()
+  local -A selected=()
   local -a pids=()
   local failed=0
 
+  input="${input//,/ }"
+  input="${input//$'\n'/ }"
+  input="${input//$'\r'/ }"
+  read -r -a tokens <<< "$input"
+  if ((${#tokens[@]} == 0)); then
+    echo 'ERRO: selecione ao menos um serviço.' >&2
+    return 1
+  fi
+  for token in "${tokens[@]}"; do
+    svc="$(canonical_service "$token")"
+    if [[ ! " ${ORDER[*]} " == *" $svc "* ]]; then
+      echo "ERRO: serviço desconhecido: $token" >&2
+      return 1
+    fi
+    selected["$svc"]=1
+  done
+
+  # Prepare shared internal networks before dispatching services that use them.
+  for svc in authentik floci; do
+    if [[ -n "${selected[$svc]:-}" ]]; then
+      deploy_one "$svc" || return 1
+      unset 'selected[$svc]'
+    fi
+  done
+
+  # deploy-meusite includes this outpost; avoid deploying it twice.
+  if [[ -n "${selected[meusite]:-}" ]]; then
+    unset 'selected[authentik-outpost-meu-site]'
+  fi
+
   for svc in "${ORDER[@]}"; do
-    if [[ "$requested" == *" $svc "* ]]; then
+    if [[ -n "${selected[$svc]:-}" ]]; then
       case "$svc" in
+        dev-fichasrpg|dev-meu-site) continue ;;
         # These two Compose projects compete for localhost:11434. Keep them
         # out of the parallel batch and let their existing guards decide.
         ollama|job-application-automation-ollama) continue ;;
@@ -136,8 +158,8 @@ deploy_list() {
     fi
   done
 
-  for svc in ollama job-application-automation-ollama; do
-    if [[ "$requested" == *" $svc "* ]]; then
+  for svc in ollama job-application-automation-ollama dev-fichasrpg dev-meu-site; do
+    if [[ -n "${selected[$svc]:-}" ]]; then
       deploy_one "$svc" || failed=1
     fi
   done
@@ -147,9 +169,14 @@ deploy_list() {
 
 if [[ -n "${SERVICES:-}" ]]; then
   if [[ "${SERVICES}" == "all" ]]; then
-    deploy_list "${ORDER[*]}"
+    all_services=()
+    for svc in "${ORDER[@]}"; do
+      case "$svc" in dev-fichasrpg|dev-meu-site) continue ;; esac
+      all_services+=("$svc")
+    done
+    deploy_list "${all_services[*]}"
   else
-    deploy_list "${SERVICES//,/ }"
+    deploy_list "${SERVICES}"
   fi
   echo "✓ Deploy concluído"
   exit 0
@@ -168,7 +195,16 @@ fi
 items=()
 for svc in "${ORDER[@]}"; do
   if ! service_is_running "$svc"; then
-    items+=("$svc" "" off)
+    case "$svc" in
+      adguard) items+=("$svc" "adguard.localnetwork" off) ;;
+      fred) items+=("$svc" "fred.localnetwork" off) ;;
+      waha) items+=("$svc" "waha.localnetwork" off) ;;
+      stremio) items+=("$svc" "stremio.localnetwork" off) ;;
+      9router) items+=("$svc" "9router.localnetwork" off) ;;
+      dev-fichasrpg) items+=("$svc" "fichasrpg.localnetwork" off) ;;
+      dev-meu-site) items+=("$svc" "meusite.localnetwork / meu-site.localnetwork / mysite.localnetwork" off) ;;
+      *) items+=("$svc" "" off) ;;
+    esac
   fi
 done
 
