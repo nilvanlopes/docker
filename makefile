@@ -390,7 +390,7 @@ deploy-curriculum-optimizer:
 
 deploy-9router: setup-traefik-local-network
 	@test -f $(NINEROUTER_DIR)/.env || { echo "ERRO: gere 9router/.env conforme 9router/README.md." >&2; exit 1; }
-	$(NINEROUTER_DIR)/deploy.py
+	python3 scripts/deploy-9router.py
 
 down:
 	@echo ">>> Removendo todos os stacks..."
